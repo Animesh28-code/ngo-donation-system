@@ -138,6 +138,7 @@ function appFor(config) {
     } catch {
       fail(401, "Sign in again");
     }
+    req.expiry = claims.exp * 1000;
     req.user = await User.findById(claims.sub);
     if (!req.user) fail(401, "Account unavailable");
     next();
@@ -151,6 +152,7 @@ function appFor(config) {
       owner: req.user.id,
       key,
       cause,
+      campaign: req.body.campaign ? field(req.body.campaign) : undefined,
       cents: minor(amount),
       mode,
     });
@@ -187,11 +189,10 @@ function appFor(config) {
   });
   const page = (req) =>
     Math.min(Math.max(1, parseInt(req.query.page, 10) || 1), 10000);
+  const { portal, historyFilters } = require("./portal");
+  portal(app, mode, filters, field, causes);
   app.get("/api/donations", async (req, res) => {
-    const where = filters(req);
-    if (req.query.status) where.status = field(req.query.status);
-    if (req.query.review === "true") where.review = true;
-    if (req.query.ref) where.ref = field(req.query.ref);
+    const where = { ...filters(req), ...historyFilters(req.query, field) };
     const rows = await Order.find(where)
       .sort({ createdAt: -1, _id: -1 })
       .skip((page(req) - 1) * 20)
@@ -282,18 +283,16 @@ function appFor(config) {
             ? 400
             : 500);
     if (code === 500) console.error(res.get("X-Request-Id"), err.name);
-    res
-      .status(code)
-      .json({
-        error: err.http
-          ? err.message
-          : code === 409
-            ? "Record already exists"
-            : code === 500
-              ? "Unexpected server error"
-              : "Invalid request",
-        requestId: res.get("X-Request-Id"),
-      });
+    res.status(code).json({
+      error: err.http
+        ? err.message
+        : code === 409
+          ? "Record already exists"
+          : code === 500
+            ? "Unexpected server error"
+            : "Invalid request",
+      requestId: res.get("X-Request-Id"),
+    });
   });
   return app;
 }

@@ -189,3 +189,74 @@ test("auth limiter rejects excess requests", async () => {
     await api.post("/api/auth/login").send({ email: "nobody@example.test" });
   await api.post("/api/auth/login").send({}).expect(429);
 });
+test("NGO review gates creation, progress counts settled gifts and receipts are scoped", async () => {
+  const call = (method, url, who = auth) =>
+    demo[method]("/api/" + url).set("Authorization", who);
+  const { body: ngo } = await call("post", "ngos")
+    .send({
+      name: "Reading club",
+      registration: "abc-20",
+      description: "Local reading support",
+    })
+    .expect(200);
+  const review = "ngos/" + ngo.id + "/review",
+    decision = { status: "VERIFIED", note: "Registry checked" };
+  const draft = {
+    ngo: ngo.id,
+    title: "New books",
+    goal: "500",
+    cause: "Education",
+  };
+  await call("post", review).send(decision).expect(403);
+  await call("post", "campaigns", admin).send(draft).expect(400);
+  await call("post", review, admin).send(decision).expect(200);
+  await call("post", review, admin).send(decision).expect(409);
+  await call("post", "campaigns").send(draft).expect(403);
+  const { body: c } = await call("post", "campaigns", admin)
+    .send(draft)
+    .expect(200);
+  const key = randomUUID();
+  const give = (id = key, campaign = c.id) =>
+    call("post", "donations")
+      .set("Idempotency-Key", id)
+      .send({ campaign, amount: "50", cause: c.cause });
+  const {
+    body: { order },
+  } = await give().expect(200);
+  await give(key, "other").expect(409);
+  const raised = async () =>
+    (await call("get", "campaigns")).body.find((x) => x.id === c.id).raised;
+  assert.equal(await raised(), 0);
+  await call("get", "receipt/" + order.ref).expect(404);
+  await call("post", "demo/" + order.ref)
+    .send({ status: "SUCCESS" })
+    .expect(200);
+  await call("get", "receipt/" + order.ref, other).expect(404);
+  await call("get", "receipt/" + order.ref).expect(200);
+  assert.equal(await raised(), 5000);
+  assert.equal(
+    (await call("get", "donations?campaign=" + c.id + "&min=51")).body.total,
+    0,
+  );
+  assert.equal(
+    (await call("get", "donations?campaign=" + c.id + "&max=50")).body.total,
+    1,
+  );
+  assert.ok((await call("get", "analytics?days=7")).body.donors >= 1);
+  await call("patch", "campaigns/" + c.id, admin)
+    .send({ active: false })
+    .expect(200);
+  await give(randomUUID()).expect(409);
+  assert.equal((await give()).body.order.ref, order.ref);
+});
+test("analytics and history reject invalid ranges and require authentication", async () => {
+  await api.get("/api/analytics").expect(401);
+  await api
+    .get("/api/donations?from=2026-02-30")
+    .set("Authorization", auth)
+    .expect(400);
+  await api
+    .get("/api/analytics?days=999")
+    .set("Authorization", auth)
+    .expect(400);
+});

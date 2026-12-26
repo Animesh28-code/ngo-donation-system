@@ -15,11 +15,46 @@ const userSchema = schema({
   hash: { type: String, select: false },
   role: { type: String, enum: ["ADMIN", "USER"], default: "USER" },
 });
+const ngoSchema = schema({
+  id: { type: String, unique: true, default: () => randomUUID() },
+  mode: String,
+  owner: String,
+  name: String,
+  registration: String,
+  description: String,
+  status: String,
+  note: String,
+  reviewer: String,
+  reviewedAt: Date,
+});
+ngoSchema.index(
+  { mode: 1, registration: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { status: { $in: ["PENDING", "VERIFIED"] } },
+  },
+);
+const NGO = mongoose.model("LedgerNGO", ngoSchema);
+const Campaign = mongoose.model(
+  "LedgerCampaign",
+  schema({
+    id: { type: String, unique: true },
+    mode: String,
+    ngo: String,
+    organization: String,
+    title: String,
+    cause: String,
+    goal: Number,
+    active: Boolean,
+  }),
+);
 const orderSchema = schema({
   ref: { type: String, unique: true },
   owner: String,
   key: String,
   cents: Number,
+  campaign: String,
+  campaignTitle: String,
   cause: String,
   mode: String,
   status: { type: String, default: "PENDING" },
@@ -46,15 +81,36 @@ async function connect(uri) {
   const hello = await mongoose.connection.db.admin().command({ hello: 1 });
   if (!hello.setName && hello.msg !== "isdbgrid")
     throw Error("MongoDB replica set required for transactions");
-  await Promise.all([User.init(), Order.init(), Event.init()]);
+  await Promise.all([
+    NGO.init(),
+    Campaign.init(),
+    User.init(),
+    Order.init(),
+    Event.init(),
+  ]);
 }
-async function createOrder({ owner, key, cause, cents, mode }) {
+async function createOrder({ owner, key, cause, cents, mode, campaign }) {
   const ref = randomUUID();
   try {
     await mongoose.connection.transaction(async (session) => {
-      await Order.create([{ owner, key, cause, cents, mode, ref }], {
-        session,
-      });
+      if (await Order.exists({ owner, key }).session(session)) return;
+      let campaignTitle;
+      if (campaign) {
+        const found = await Campaign.findOne({
+          id: campaign,
+          mode,
+          cause,
+          active: true,
+        }).session(session);
+        if (!found) fail(409, "Campaign is unavailable");
+        campaignTitle = found.title;
+      }
+      await Order.create(
+        [{ owner, key, cause, cents, mode, ref, campaign, campaignTitle }],
+        {
+          session,
+        },
+      );
       await Event.create(
         [{ ref, kind: "CREATED", actor: owner, dedupe: ref + "/CREATED" }],
         { session },
@@ -66,6 +122,7 @@ async function createOrder({ owner, key, cause, cents, mode }) {
   const order = await Order.findOne({ owner, key });
   if (
     !order ||
+    order.campaign !== campaign ||
     order.cause !== cause ||
     order.cents !== cents ||
     order.mode !== mode
@@ -144,6 +201,8 @@ async function reconcile(mode, now = Date.now()) {
   return count;
 }
 module.exports = {
+  NGO,
+  Campaign,
   connect,
   User,
   Order,
