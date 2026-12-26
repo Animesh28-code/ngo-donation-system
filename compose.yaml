@@ -1,0 +1,23 @@
+services:
+  database:
+    image: mongo:7.0
+    command: ["mongod","--replSet","rs0","--bind_ip_all"]
+    volumes:
+      - ledger:/data/db
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --quiet --eval 'try {quit(rs.status().myState===1?0:1)} catch(e){rs.initiate({_id:\"rs0\",members:[{_id:0,host:\"database:27017\"}]});quit(1)}'"]
+      interval: 5s
+      timeout: 10s
+      retries: 20
+  portal:
+    build: .
+    env_file: .env
+    environment:
+      MONGO_URI: mongodb://database:27017/kindledger?replicaSet=rs0
+    ports:
+      - "127.0.0.1:5000:5000"
+    depends_on:
+      database:
+        condition: service_healthy
+volumes:
+  ledger:

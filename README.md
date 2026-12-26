@@ -1,399 +1,92 @@
-# NGO Donation System
+# Kindledger
 
-A full-stack web application for Non-Governmental Organizations to manage user registrations and donations effectively. The system separates user registration from donation flow, ensuring data integrity and transparent tracking of all contributions.
+A full-stack donation portal for studying reliable checkout, payment notifications and NGO operations. React and Express share one origin. MongoDB transactions keep donation records and audit entries consistent.
 
-## Overview
+**Test environments only.** The local demo uses simulated outcomes. PayHere sandbox sends donors to hosted checkout. Neither mode handles live payments. Never enter real payment details or donor records.
 
-This project implements a secure system where:
-- Users can register and optionally donate to support causes
-- User registration data is saved independently of donation completion
-- Administrators have clear visibility into registrations and donations
-- Payment processing is tracked with proper status management (SUCCESS, PENDING, FAILED)
+## Run a local demo
 
-## Project Structure
+Install Node.js 24 and npm. Run these commands from the repository root.
 
-```
-ngo-donation-system/
-├── backend/              # Node.js/Express backend API
-│   ├── config/          # Database configuration
-│   ├── controllers/      # Business logic
-│   ├── middleware/       # Authentication & authorization
-│   ├── models/          # MongoDB schemas
-│   ├── routes/          # API endpoints
-│   ├── scripts/         # Utility scripts
-│   ├── tests/           # Test files
-│   ├── utils/           # Helper utilities
-│   ├── .env.example     # Environment variables template
-│   ├── package.json     # Dependencies
-│   ├── server.js        # Entry point
-│   └── README.md        # Backend documentation
-└── frontend/            # React/Vite frontend application
-    ├── src/
-    │   ├── pages/       # Page components
-    │   ├── services/    # API client
-    │   ├── App.jsx      # Main component
-    │   ├── App.css      # Styles
-    │   └── main.jsx     # Entry point
-    ├── index.html
-    ├── package.json     # Dependencies
-    ├── vite.config.js   # Vite configuration
-    └── README.md        # Frontend documentation
+```sh
+npm ci
+npm run demo
 ```
 
-## Tech Stack
+Open [the portal](http://127.0.0.1:5000) and [Swagger UI](http://127.0.0.1:5000/docs/). The first run downloads a MongoDB binary. The demo starts a disposable single-node replica set. The terminal prints a temporary admin password. Stopping the demo discards its data.
 
-### Backend
-- **Runtime**: Node.js
-- **Framework**: Express.js
-- **Database**: MongoDB
-- **Authentication**: JWT (JSON Web Tokens)
-- **Password Hashing**: bcryptjs
-- **Logging**: Morgan
-- **Testing**: Jest, Supertest
+1. Register with fictional contact details and a password of at least 10 characters.
+2. Choose a cause and an amount between LKR 30 and LKR 1,000,000. Simulate success, cancellation or failure. Leave another donation pending.
+3. Sign out and sign in as admin@example.test with the generated password. Inspect the event timeline, export registrations and check the review queue. Pending records are flagged after 30 minutes.
+4. To explore the API, log in with Swagger, paste the returned JWT into Authorize and use a unique Idempotency-Key of 12–100 characters for each new checkout. Repeat the same request with the same key to observe replay handling.
 
-### Frontend
-- **Framework**: React 19
-- **Build Tool**: Vite 7
-- **Routing**: React Router DOM 6
-- **HTTP Client**: Axios
-- **Styling**: CSS3
+## Architecture
 
-## Key Features
-
-### User Features
-✅ User registration with detailed information  
-✅ Secure login/logout with JWT authentication  
-✅ View personal registration details  
-✅ Create and track donations  
-✅ View donation history with status  
-✅ Support for multiple donation attempts  
-
-### Admin Features
-✅ Dashboard with key metrics  
-✅ View all registrations  
-✅ Filter and search registrations  
-✅ Export registration data as CSV  
-✅ Track all donations with status  
-✅ Filter donations by status  
-✅ View donation statistics  
-✅ Verify and manage donation statuses  
-
-### System Features
-✅ Independent registration and donation flow  
-✅ Role-based access control (User/Admin)  
-✅ Secure payment verification process  
-✅ Payment status tracking (PENDING, SUCCESS, FAILED)  
-✅ Transaction ID generation and tracking  
-✅ Audit trail for admin actions  
-
-## Installation & Setup
-
-### Prerequisites
-- Node.js v18 or higher
-- MongoDB (local or Atlas)
-- npm or yarn
-
-### Backend Setup
-
-1. Navigate to backend directory:
-```bash
-cd backend
+```mermaid
+flowchart TD
+  UI[React portal] --> API[Express API]
+  API --> DB[(MongoDB replica set)]
+  UI --> PH[PayHere sandbox checkout]
+  PH --> N[Signed notification]
+  N --> API
+  W[Pending payment scanner] --> DB
 ```
 
-2. Install dependencies:
-```bash
-npm install
+- **Registration** is a single donor document independent of payment. Passwords are hashed with bcrypt. Sessions use one-hour JWTs. The API reloads roles from MongoDB. Public registration always creates a donor.
+- **Checkout** stores integer minor units. A compound unique index on owner and request key prevents concurrent retries creating multiple donations. A changed payload under the same key returns HTTP 409. A unique order reference links payment events to the donor.
+- **Confirmation** uses the [PayHere Checkout API](https://support.payhere.lk/api-&-mobile-sdk/checkout-api). The backend checks the merchant, notification signature, order, amount, currency and allowed status. Browser redirects cannot confirm a payment. Local simulations work only for the owning donor in demo mode.
+- **Audit history** uses a unique order/state key for notifications. A transaction commits the state and audit record together. The application provides no event-edit endpoint. Only successes count toward confirmed funds. Chargebacks remove the order from this total.
+- **Operations** include indexed order pagination, search, status filtering, CSV registration export with formula-prefix handling, administrator review notes and a background scan. Each minute the worker checks up to 100 stale orders. Database failures back off to a maximum of 15 minutes. A reviewed pending order can reappear after another 30 minutes. Review is manual and never substitutes for a signed payment confirmation.
+- **API controls** include Helmet, JWT issuer and audience checks, per-IP limits, request size caps, restricted input fields and request IDs. These limits are process-local. No card numbers or CVVs are requested by the portal.
+
+| Current state | Allowed new states |
+| --- | --- |
+| PENDING | SUCCESS, FAILED, CANCELLED |
+| SUCCESS | CHARGEBACK |
+| FAILED, CANCELLED, CHARGEBACK | Terminal |
+
+Repeated confirmed events are acknowledged without another transition. Conflicting events return 409 and need operator investigation. The application does not automatically query a provider settlement API.
+
+## Persistent local setup
+
+Copy .env.example to .env and generate a unique JWT secret with the following command.
+
+```sh
+node -e "console.log(require('node:crypto').randomBytes(48).toString('hex'))"
 ```
 
-3. Create `.env` file from template:
-```bash
-cp .env.example .env
+Set JWT_SECRET, ADMIN_EMAIL and ADMIN_PASSWORD (12–72 bytes). Keep .env private. Admin credentials bootstrap a new account only. Changing the environment does not reset existing accounts. Use isolated databases and secrets for different environments.
+
+**Docker Desktop** bundles a private MongoDB 7 single-node replica set and an application image. This local configuration binds the portal to 127.0.0.1 and keeps database files in a named volume.
+
+```sh
+docker compose up --build
 ```
 
-4. Configure environment variables in `.env`:
-   - `MONGO_URI`: Your MongoDB connection string
-   - `JWT_SECRET`: A strong random secret key
-   - `PORT`: Server port (default: 5000)
+**Existing MongoDB** requires a replica set or Atlas URI in MONGO_URI. Run the following after npm ci.
 
-5. (Optional) Create an admin user:
-```bash
-node scripts/createAdmin.js
+```sh
+npm run build
+node --env-file=.env backend/server.js
 ```
 
-6. Start the backend server:
-```bash
-npm run dev        # Development mode
-npm start          # Production mode
-```
+## Sandbox walkthrough
 
-The backend API will be available at `http://localhost:5000`
+Use a PayHere sandbox merchant and an HTTPS origin under your control. Set PAYMENT_MODE to sandbox, configure PAYHERE_MERCHANT_ID and PAYHERE_MERCHANT_SECRET, and set PUBLIC_ORIGIN to the HTTPS origin without a trailing slash. Use a separate test database. The callback URL is PUBLIC_ORIGIN followed by /api/payhere/notify. PayHere needs to reach this address from the internet. Verify the sandbox account and domain settings before running the flow.
 
-### Frontend Setup
+Submit a test checkout and inspect the matching ref in the dashboard. Refresh after the provider notification arrives. Compare the amount and status to the sandbox merchant record. Use the audit timeline to investigate delays. For deployment use the Dockerfile with a managed replica set, private secrets, HTTPS, validated proxy settings and monitoring. The single-node local Compose database has no authentication and must stay isolated. No live gateway or public deployment is configured.
 
-1. Navigate to frontend directory:
-```bash
-cd frontend
-```
+## Tests and engineering notes
 
-2. Install dependencies:
-```bash
-npm install
-```
-
-3. Start the development server:
-```bash
-npm run dev
-```
-
-The frontend will be available at `http://localhost:5173`
-
-## Running the Full Stack
-
-Open three terminal windows:
-
-**Terminal 1 - Backend:**
-```bash
-cd backend
-npm run dev
-```
-
-**Terminal 2 - Frontend:**
-```bash
-cd frontend
-npm run dev
-```
-
-**Terminal 3 - Monitor (Optional):**
-```bash
-cd backend
+```sh
 npm test
+npm run build
 ```
 
-## API Documentation
+The integration suite runs against a disposable replica set. It covers parallel checkout, replay after chargeback, incorrect amount and currency, invalid signatures, transaction rollback, donor boundaries, rate limits and CSV escaping. The forced error during rollback testing is expected. GitHub Actions also builds the application image.
 
-### Authentication Endpoints
-- `POST /api/auth/register` - Register new user
-- `POST /api/auth/login` - Login user
+Read backend/payments.js for the state rules, backend/store.js for indexes and transactions, backend/app.js for HTTP authorization and frontend/src/main.jsx for the checkout flow. The OpenAPI schema is available at /openapi.json.
 
-### User Endpoints
-- `GET /api/user/profile` - Get user profile
-- `POST /api/user/donate` - Create donation
-- `GET /api/user/donations` - List user donations
-- `POST /api/user/donate/status` - Update donation status
+### Upgrade compatibility
 
-### Admin Endpoints
-- `GET /api/admin/dashboard` - Dashboard statistics
-- `GET /api/admin/registrations` - List registrations
-- `GET /api/admin/registrations/export` - Export CSV
-- `GET /api/admin/donations` - List all donations
-- `PATCH /api/admin/donations/:transactionId` - Update donation status
-- `GET /api/admin/stats` - Donation statistics
-
-### Payment Endpoints
-- `POST /api/payment/initiate` - Initiate payment
-- `POST /api/payment/verify` - Verify payment
-- `POST /api/payment/callback` - Gateway callback (requires secret header)
-
-## Compliance & Payment Rules
-
-This project follows strict data handling and payment processing guidelines:
-
-📋 **[Data and Payment Handling Rules](./DATA_PAYMENT_RULES.md)**
-- Registration data stored independently of donations
-- Donation success marked only after genuine payment confirmation
-- Failed and pending payments clearly recorded
-- No fake or forced payment success logic
-
-💳 **[Payment Gateway Integration](./PAYMENT_GATEWAY_INTEGRATION.md)**
-- Supported gateways: Razorpay, Stripe, PayPal
-- Test/Sandbox mode for safe development
-- Signature verification for security
-- Complete audit trail for all payments
-
-🚀 **[Payment Setup Guide](./PAYMENT_SETUP_GUIDE.md)**
-- Step-by-step setup for each payment gateway
-- Test credentials and test cards
-- Development mode explanation
-- Production deployment checklist
-
-## Database Schema
-
-### User Collection
-- `name` - User's full name
-- `email` - Unique email address
-- `phone` - Contact number
-- `passwordHash` - Hashed password
-- `role` - USER or ADMIN
-- `timestamps` - Created and updated dates
-
-### Registration Collection
-- `userId` - Reference to User
-- `address` - Full address
-- `city` - City name
-- `state` - State/Province
-- `pincode` - Postal code
-- `cause` - Reason for supporting
-- `timestamps` - Created and updated dates
-
-### Donation Collection
-- `userId` - Reference to User
-- `amount` - Donation amount
-- `status` - PENDING, SUCCESS, or FAILED
-- `transactionId` - Unique transaction identifier
-- `verifiedAt` - Verification timestamp
-- `verifiedBy` - Admin who verified
-- `failureReason` - Reason if failed
-- `timestamps` - Created and updated dates
-
-## Security Features
-
-✅ Password hashing with bcryptjs  
-✅ JWT-based authentication  
-✅ Role-based authorization middleware  
-✅ CORS enabled for frontend  
-✅ Environment variables for sensitive data  
-✅ Prevention of role escalation  
-✅ Transaction ID collision prevention with UUID  
-✅ Admin-only donation status verification  
-✅ Gateway secret verification for callbacks  
-
-## Environment Variables
-
-Create a `.env` file in the backend directory:
-
-```env
-PORT=5000
-MONGO_URI=mongodb+srv://username:password@cluster.mongodb.net/ngo_system?retryWrites=true&w=majority
-JWT_SECRET=your_strong_random_secret_key_here
-JWT_EXPIRES_IN=7d
-PAYMENT_GATEWAY_SECRET=your_payment_gateway_secret_here
-ADMIN_EMAIL=admin@ngo.com
-ADMIN_PASSWORD=strong_password_here
-```
-
-## Testing
-
-### Backend Tests
-```bash
-cd backend
-npm test
-```
-
-### Manual Testing
-Use the provided Postman collection or curl commands in the [backend README](backend/README.md).
-
-## Payment Gateway Integration
-
-The system supports payment gateway callbacks via:
-- Endpoint: `POST /api/payment/callback`
-- Required Header: `x-gateway-secret` (must match `PAYMENT_GATEWAY_SECRET`)
-- Request Body: `{ transactionId, status, failureReason }`
-
-The gateway can only update donations to SUCCESS/FAILED status. PENDING status changes are not allowed from the gateway.
-
-## Troubleshooting
-
-### Backend Issues
-- **Connection refused on :5000**: Ensure backend is running or port is not in use
-- **MongoDB connection error**: Verify MongoDB URI in .env
-- **JWT errors**: Ensure JWT_SECRET is set and matches
-- **CORS errors**: Check frontend URL is in allowed origins
-
-### Frontend Issues
-- **API call errors**: Ensure backend is running on http://localhost:5000
-- **Auth not persisting**: Check browser localStorage
-- **Redirect loops**: Clear localStorage and login again
-- **Page not loading**: Check console for errors, ensure all routes are defined
-
-## Development Guidelines
-
-### Code Style
-- Follow existing code patterns
-- Use meaningful variable names
-- Add comments for complex logic
-- Keep functions small and focused
-
-### Commits
-- Make atomic, descriptive commits
-- Reference issues in commit messages
-- Keep commit history clean
-
-### Testing
-- Write tests for critical flows
-- Test auth and donation processes
-- Verify admin operations
-- Check edge cases
-
-## Contributing
-
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes
-4. Write/update tests
-5. Submit a pull request
-
-## Project Report
-
-For detailed system architecture, database schema, and design decisions, see the [Project Report](./PROJECT_REPORT.md).
-
-## Video Demo
-
-A demonstration video showing:
-1. User registration flow
-2. User login and dashboard
-3. Making a donation
-4. Viewing donation history
-5. Admin dashboard
-6. Viewing registrations
-7. Filtering donations
-8. Exporting registration data
-
-[Video Demo Link](./DEMO_LINK.md)
-
-## Evaluation Criteria
-
-This project addresses all requirements:
-
-✅ **Code Quality & Functionality** (50%)
-- Clean, modular code architecture
-- All features implemented per requirements
-- Proper error handling and validation
-
-✅ **Video Demo & Presentation** (20%)
-- Comprehensive walkthrough video
-- Clear demonstration of all features
-- Professional presentation
-
-✅ **Payment Gateway Integration** (10%)
-- Mock payment gateway support
-- Callback verification with secrets
-- Status tracking (PENDING, SUCCESS, FAILED)
-
-✅ **GitHub Repository & Documentation** (10%)
-- Well-organized git history
-- Clear READMEs and comments
-- API documentation
-
-✅ **Project Report** (10%)
-- System architecture diagram
-- Database schema documentation
-- Design decisions explained
-- 2-3 page PDF report
-
-## License
-
-This project is created for educational purposes as part of an NGO system development assignment.
-
-## Support
-
-For issues, questions, or suggestions:
-1. Check the [backend README](backend/README.md)
-2. Check the [frontend README](frontend/README.md)
-3. Review API documentation above
-4. Check existing issues in GitHub
-
----
-
-**Last Updated**: January 2026  
-**Version**: 1.0.0  
-**Status**: Production Ready
+This v2 branch replaces the old two-package layout, mock server, card forms and conflicting payment routes with one application. It uses new collections (ledgerusers, ledgerorders and ledgerevents) and API paths. Existing accounts and historical records are not migrated. Preserve the original branch and back up any existing database before evaluating migration. Treat the original project as historical reference. This release is a portfolio sandbox, with no production certification.
