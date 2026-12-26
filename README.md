@@ -1,8 +1,24 @@
-# Kindledger
+# KindLedger
+
+[Explore the interactive recruiter demo](https://kindledger-animesh-demo.devotedweaver64.chatgpt.site)
 
 A full-stack donation portal for studying reliable checkout, payment notifications and NGO operations. React and Express share one origin. MongoDB transactions keep donation records and audit entries consistent.
 
 **Test environments only.** The local demo uses simulated outcomes. PayHere sandbox sends donors to hosted checkout. Neither mode handles live payments. Never enter real payment details or donor records.
+
+## Try the portfolio demo
+
+Open the link above to explore synthetic donations without credentials. Choose **Donate** on a campaign, start the simulation, select **Success** and download a sample PDF. Explore the 7, 30 and 90 day charts by cause. Use **Switch to donor** to submit a fictional NGO, then switch back to admin to review it and create a campaign. On mobile, open the navigation menu to change roles.
+
+Each browser tab has its own in-memory data. Refreshing resets it. This static build has no shared database or payment submission. Use fictional information only. Build it separately with `npm run showcase` and serve `frontend/dist-showcase` over HTTPS or localhost.
+
+## Full-stack workflows
+
+- Donors submit an NGO name, registration ID and mission. An admin checks the registration manually and records a decision and note. No registry lookup is automated.
+- Admins can create campaigns for verified organizations, edit goals and titles, pause and resume. Progress uses all successful gifts to the campaign across donors. Historical gifts keep the original campaign title.
+- Analytics use successful orders grouped by UTC creation day, scoped to the signed-in donor or all donors for admins. The period and cause selectors filter the charts and summary cards. Campaign progress is lifetime.
+- History supports status, reference, campaign, cause, UTC dates, amount range and review flag. The authenticated receipt endpoint checks access and current success before generating a demonstration PDF in the browser.
+- MongoDB change streams send authenticated Server-Sent Events at `/api/updates`. The UI refreshes payment data after a change or reconnect. The static demo applies simulated changes locally. Use a replica set for the server, disable proxy buffering for SSE and account for one change stream per open client when sizing connections.
 
 ## Run a local demo
 
@@ -74,7 +90,7 @@ node --env-file=.env backend/server.js
 
 Use a PayHere sandbox merchant and an HTTPS origin under your control. Set PAYMENT_MODE to sandbox, configure PAYHERE_MERCHANT_ID and PAYHERE_MERCHANT_SECRET, and set PUBLIC_ORIGIN to the HTTPS origin without a trailing slash. Use a separate test database. The callback URL is PUBLIC_ORIGIN followed by /api/payhere/notify. PayHere needs to reach this address from the internet. Verify the sandbox account and domain settings before running the flow.
 
-Submit a test checkout and inspect the matching ref in the dashboard. Refresh after the provider notification arrives. Compare the amount and status to the sandbox merchant record. Use the audit timeline to investigate delays. For deployment use the Dockerfile with a managed replica set, private secrets, HTTPS, validated proxy settings and monitoring. The single-node local Compose database has no authentication and must stay isolated. No live gateway or public deployment is configured.
+Submit a test checkout and inspect the matching ref in the dashboard. Refresh after the provider notification arrives. Compare the amount and status to the sandbox merchant record. Use the audit timeline to investigate delays. For deployment use the Dockerfile with a managed replica set, private secrets, HTTPS, validated proxy settings and monitoring. The single-node local Compose database has no authentication and must stay isolated. Only the isolated browser demo is published. Keep the full-stack test server private.
 
 ## Tests and engineering notes
 

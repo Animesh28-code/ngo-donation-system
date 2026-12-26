@@ -101,3 +101,45 @@ module.exports = {
   },
   paths,
 };
+add("get", "/ngos", "List my NGO applications or review queue");
+add("post", "/ngos", "Submit an NGO for review", {
+  name: "Demo Foundation",
+  registration: "D-001",
+  description: "Classroom supplies",
+});
+add("post", "/ngos/{id}/review", "Admin verification decision", {
+  status: "VERIFIED",
+  note: "Registry checked",
+});
+add("get", "/campaigns", "Campaigns and successful funding totals");
+add("post", "/campaigns", "Admin campaign creation", {
+  ngo: "verified NGO id",
+  title: "School kits",
+  goal: "5000",
+  cause: "Education",
+});
+add("patch", "/campaigns/{id}", "Edit title, goal or active state", {
+  title: "School kits",
+  goal: "7000",
+});
+const edit =
+  paths["/campaigns/{id}"].patch.requestBody.content["application/json"].schema;
+edit.required = [];
+edit.properties.active = { type: "boolean" };
+edit.minProperties = 1;
+paths["/donations"].post.requestBody.content[
+  "application/json"
+].schema.properties.campaign = { type: "string" };
+add("get", "/analytics", "Successful donations by day and cause");
+add("get", "/receipt/{ref}", "Get receipt data for a successful donation");
+add("get", "/updates", "Authenticated payment change stream (SSE)");
+for (const [path, keys] of [
+  ["/donations", ["campaign", "cause", "from", "to", "min", "max"]],
+  ["/analytics", ["days", "cause"]],
+])
+  for (const name of keys)
+    paths[path].get.parameters.push({
+      name,
+      in: "query",
+      schema: { type: "string" },
+    });
